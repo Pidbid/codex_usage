@@ -22,7 +22,7 @@ from codex_usage.client import (
 )
 from codex_usage.limits import extract_usage_limits
 
-__version__ = "0.0.1"
+__version__ = "0.0.2"
 
 __all__ = [
     "CHATGPT_USAGE_PATH",

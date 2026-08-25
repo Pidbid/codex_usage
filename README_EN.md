@@ -3,7 +3,7 @@
 `codex_usage` fetches ChatGPT Codex usage information with Python's standard
 `urllib` package.
 
-Current version: `v0.0.1`
+Current version: `v0.0.2`
 
 ## Usage
 
@@ -72,29 +72,59 @@ client = ChatGPTUsageClient(auth=UsageAuth.from_cookie("full Cookie header"))
 client = ChatGPTUsageClient.from_codex_auth("/path/to/auth.json")
 ```
 
-`fetch_usage_limits()` strictly parses the same
-`rate_limit.primary_window` and `rate_limit.secondary_window` schema used by
-CodexBar, returning JSON-serializable data:
+`fetch_usage_limits()` identifies five-hour and weekly windows from
+`limit_window_seconds`; it no longer assumes they always occupy
+`primary_window` and `secondary_window`, respectively. The JSON-serializable
+summary also preserves current optional fields such as model-specific
+`additional_rate_limits`, the separate `code_review_rate_limit`, limit state,
+spend control, and available resets:
 
 ```python
 {
     "plan_type": "pro",
-    "five_hour_limit": {
-        "used_percent": 12,
-        "limit_window_seconds": 18000,
-        "reset_at": 1700003600,
-        "reset_at_iso": "2023-11-14T23:13:20Z",
-    },
+    "five_hour_limit": None,
     "weekly_limit": {
-        "used_percent": 34,
+        "used_percent": 12.5,
         "limit_window_seconds": 604800,
-        "reset_at": 1700604800,
-        "reset_at_iso": "2023-11-21T22:13:20Z",
+        "reset_at": 1788138574,
+        "reset_at_iso": "2026-08-31T01:09:34Z",
+        "reset_after_seconds": 432000,
     },
-    "weekly_reset_date": "2023-11-21T22:13:20Z",
-    "credits_balance": 42.5,
+    "weekly_reset_date": "2026-08-31T01:09:34Z",
+    "credits_balance": 0.0,
+    "allowed": True,
+    "limit_reached": False,
+    "additional_rate_limits": [
+        {
+            "limit_name": "GPT-5.3-Codex-Spark",
+            "metered_feature": "codex_bengalfox",
+            "allowed": True,
+            "limit_reached": False,
+            "primary_window": {
+                "used_percent": 0,
+                "limit_window_seconds": 18000,
+                "reset_at": 1787654709,
+                "reset_at_iso": "2026-08-25T10:45:09Z",
+                "reset_after_seconds": 18000,
+            },
+            "secondary_window": {
+                "used_percent": 0,
+                "limit_window_seconds": 604800,
+                "reset_at": 1788241509,
+                "reset_at_iso": "2026-09-01T05:45:09Z",
+                "reset_after_seconds": 604800,
+            },
+        }
+    ],
+    "code_review_rate_limit": None,
+    "spend_control": {"reached": False, "individual_limit": None},
+    "rate_limit_reached_type": None,
+    "rate_limit_reset_credits": {"available_count": 1},
 }
 ```
+
+The new optional keys are included only when the upstream response contains
+their corresponding fields.
 
 Use `client.fetch_usage()` when you need the raw endpoint JSON.
 

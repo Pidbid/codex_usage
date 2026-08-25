@@ -6,7 +6,6 @@ from unittest.mock import patch
 from typing import Any
 
 from codex_usage import (
-    CHATGPT_USAGE_PATH,
     CHATGPT_USAGE_URL,
     ChatGPTUsageClient,
     RequestHeaderValidator,
@@ -84,8 +83,8 @@ class TestClient(unittest.TestCase):
         self.assertEqual(headers["ChatGPT-Account-Id"], "account-id")
         self.assertEqual(headers["User-Agent"], "test-agent")
         self.assertEqual(headers["Accept-Language"], "en-US,en;q=0.9")
-        self.assertEqual(headers["X-Openai-Target-Path"], CHATGPT_USAGE_PATH)
-        self.assertEqual(headers["X-Openai-Target-Route"], CHATGPT_USAGE_PATH)
+        self.assertNotIn("X-Openai-Target-Path", headers)
+        self.assertNotIn("X-Openai-Target-Route", headers)
 
     def test_build_usage_headers_uses_cookie_auth(self) -> None:
         headers = build_usage_headers(
@@ -307,7 +306,7 @@ class TestClient(unittest.TestCase):
                 "url": CHATGPT_USAGE_URL,
                 "authorization": "Bearer fake-token",
                 "account_id": "account-id",
-                "target_path": CHATGPT_USAGE_PATH,
+                "target_path": None,
             },
         )
 
@@ -353,6 +352,209 @@ class TestClient(unittest.TestCase):
                 "credits_balance": 42.5,
             },
         )
+
+    def test_extract_usage_limits_supports_current_usage_schema(self) -> None:
+        payload = {
+            "plan_type": "pro",
+            "rate_limit": {
+                "allowed": True,
+                "limit_reached": False,
+                "primary_window": {
+                    "used_percent": 12.5,
+                    "reset_after_seconds": 432000,
+                    "reset_at": 1788138574,
+                    "limit_window_seconds": 604800,
+                },
+                "secondary_window": None,
+            },
+            "additional_rate_limits": [
+                {
+                    "limit_name": "GPT-5.3-Codex-Spark",
+                    "metered_feature": "codex_bengalfox",
+                    "rate_limit": {
+                        "allowed": True,
+                        "limit_reached": False,
+                        "primary_window": {
+                            "used_percent": 0,
+                            "reset_after_seconds": 18000,
+                            "reset_at": 1787654709,
+                            "limit_window_seconds": 18000,
+                        },
+                        "secondary_window": {
+                            "used_percent": 0,
+                            "reset_after_seconds": 604800,
+                            "reset_at": 1788241509,
+                            "limit_window_seconds": 604800,
+                        },
+                    },
+                }
+            ],
+            "code_review_rate_limit": {
+                "allowed": True,
+                "limit_reached": False,
+                "primary_window": {
+                    "used_percent": 7.5,
+                    "reset_after_seconds": 86400,
+                    "reset_at": 1788241509,
+                    "limit_window_seconds": 86400,
+                },
+                "secondary_window": None,
+            },
+            "credits": {
+                "has_credits": False,
+                "unlimited": False,
+                "balance": "0",
+            },
+            "spend_control": {
+                "reached": False,
+                "individual_limit": None,
+            },
+            "rate_limit_reached_type": {
+                "type": "workspace_member_usage_limit_reached"
+            },
+            "rate_limit_reset_credits": {"available_count": 1},
+        }
+
+        result = extract_usage_limits(payload)
+
+        self.assertIsNone(result["five_hour_limit"])
+        self.assertEqual(
+            result["weekly_limit"],
+            {
+                "used_percent": 12.5,
+                "limit_window_seconds": 604800,
+                "reset_at": 1788138574,
+                "reset_at_iso": "2026-08-31T01:09:34Z",
+                "reset_after_seconds": 432000,
+            },
+        )
+        self.assertTrue(result["allowed"])
+        self.assertFalse(result["limit_reached"])
+        self.assertEqual(
+            result["additional_rate_limits"],
+            [
+                {
+                    "limit_name": "GPT-5.3-Codex-Spark",
+                    "metered_feature": "codex_bengalfox",
+                    "allowed": True,
+                    "limit_reached": False,
+                    "primary_window": {
+                        "used_percent": 0,
+                        "limit_window_seconds": 18000,
+                        "reset_at": 1787654709,
+                        "reset_at_iso": "2026-08-25T10:45:09Z",
+                        "reset_after_seconds": 18000,
+                    },
+                    "secondary_window": {
+                        "used_percent": 0,
+                        "limit_window_seconds": 604800,
+                        "reset_at": 1788241509,
+                        "reset_at_iso": "2026-09-01T05:45:09Z",
+                        "reset_after_seconds": 604800,
+                    },
+                }
+            ],
+        )
+        self.assertEqual(
+            result["code_review_rate_limit"],
+            {
+                "allowed": True,
+                "limit_reached": False,
+                "primary_window": {
+                    "used_percent": 7.5,
+                    "limit_window_seconds": 86400,
+                    "reset_at": 1788241509,
+                    "reset_at_iso": "2026-09-01T05:45:09Z",
+                    "reset_after_seconds": 86400,
+                },
+                "secondary_window": None,
+            },
+        )
+        self.assertEqual(
+            result["spend_control"],
+            {"reached": False, "individual_limit": None},
+        )
+        self.assertEqual(
+            result["rate_limit_reached_type"],
+            "workspace_member_usage_limit_reached",
+        )
+        self.assertEqual(
+            result["rate_limit_reset_credits"],
+            {"available_count": 1},
+        )
+
+    def test_extract_usage_limits_rejects_non_finite_percentages(self) -> None:
+        payload = {
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": float("nan"),
+                    "limit_window_seconds": 18000,
+                },
+                "secondary_window": {
+                    "used_percent": "12.5",
+                    "limit_window_seconds": 604800,
+                },
+            },
+            "additional_rate_limits": [
+                {
+                    "rate_limit": {
+                        "primary_window": {"used_percent": "Infinity"},
+                        "secondary_window": {
+                            "used_percent": float("-inf"),
+                        },
+                    }
+                }
+            ],
+            "code_review_rate_limit": {
+                "primary_window": {"used_percent": 7.5},
+                "secondary_window": {"used_percent": "NaN"},
+            },
+            "spend_control": {
+                "individual_limit": {
+                    "used_percent": float("inf"),
+                    "remaining_percent": "-Infinity",
+                }
+            },
+        }
+
+        result = extract_usage_limits(payload)
+
+        self.assertIsNone(result["five_hour_limit"]["used_percent"])
+        self.assertEqual(result["weekly_limit"]["used_percent"], 12.5)
+        additional = result["additional_rate_limits"][0]
+        self.assertIsNone(additional["primary_window"]["used_percent"])
+        self.assertIsNone(additional["secondary_window"]["used_percent"])
+        review = result["code_review_rate_limit"]
+        self.assertEqual(review["primary_window"]["used_percent"], 7.5)
+        self.assertIsNone(review["secondary_window"]["used_percent"])
+        individual = result["spend_control"]["individual_limit"]
+        self.assertIsNone(individual["used_percent"])
+        self.assertIsNone(individual["remaining_percent"])
+        json.dumps(result, allow_nan=False)
+
+    def test_extract_usage_limits_preserves_out_of_range_nested_reset_at(
+        self,
+    ) -> None:
+        out_of_range = 10**100
+        payload = {
+            "additional_rate_limits": [
+                {
+                    "limit_name": "GPT-5.3-Codex-Spark",
+                    "rate_limit": {
+                        "primary_window": {
+                            "reset_at": out_of_range,
+                            "limit_window_seconds": 18000,
+                        }
+                    },
+                }
+            ]
+        }
+
+        result = extract_usage_limits(payload)
+
+        window = result["additional_rate_limits"][0]["primary_window"]
+        self.assertEqual(window["reset_at"], out_of_range)
+        self.assertIsNone(window["reset_at_iso"])
 
     def test_extract_usage_limits_ignores_non_codexbar_shapes(self) -> None:
         payload = {

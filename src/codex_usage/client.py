@@ -81,8 +81,6 @@ DEFAULT_USAGE_HEADERS: Dict[str, str] = {
     "Oai-Language": "zh-CN",
     "Pragma": "no-cache",
     "Referer": "https://chatgpt.com/codex/cloud/settings/analytics",
-    "X-Openai-Target-Path": CHATGPT_USAGE_PATH,
-    "X-Openai-Target-Route": CHATGPT_USAGE_PATH,
 }
 
 
